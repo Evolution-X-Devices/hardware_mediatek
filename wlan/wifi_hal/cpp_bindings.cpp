@@ -1,19 +1,6 @@
 /*
- * Copyright (C) 2017 The Android Open Source Project
- *
- * Portions copyright (C) 2023 Broadcom Limited
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-FileCopyrightText: The LineageOS Project
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 #include <fcntl.h>
@@ -36,25 +23,20 @@
 #include <ctype.h>
 #include <errno.h>
 
-#include <hardware_legacy/wifi_hal.h>
 #include "common.h"
 #include "cpp_bindings.h"
 
-pthread_mutex_t ResponseMutex;
-void InitResponseLock() {
-    pthread_mutex_init(&ResponseMutex, NULL);
-}
+#ifdef LOG_TAG
+#undef LOG_TAG
+#define LOG_TAG "WifiHAL"
+#endif
 
-void DestroyResponseLock() {
-    pthread_mutex_destroy(&ResponseMutex);
-}
-
-void appendFmt(char* buf, int& offset, const char* fmt, ...) {
-    va_list params;
-    va_start(params, fmt);
-    offset += vsprintf(buf + offset, fmt, params);
-    va_end(params);
-}
+#define appendFmt(buf, offset, fmt, ...)                                             \
+    do {                                                                             \
+        if (int ret = snprintf(buf + offset, 81 - offset, fmt, ##__VA_ARGS__) > 0) { \
+            offset += ret;                                                           \
+        }                                                                            \
+    } while (0);
 
 #define C2S(x) \
     case x:    \
@@ -508,6 +490,11 @@ void WifiEvent::log() {
     ALOGD("cmd = %s, len = %d", get_cmdString(), len);
     ALOGD("vendor_id = %04x, vendor_subcmd = %d", get_vendor_id(), get_vendor_subcmd());
 
+    if (!data || len == 0) {
+        ALOGE("Dump WifiEvent failed");
+        return;
+    }
+
     for (int i = 0; i < len; i += 16) {
         char line[81];
         int linelen = min(16, len - i);
@@ -561,127 +548,73 @@ int WifiEvent::parse() {
     return result;
 }
 
-int WifiRequest::create(int family, uint8_t cmd, int flags, int data_len) {
+int WifiRequest::create(int family, uint8_t cmd, int flags, int hdrlen) {
     destroy();
 
-    /* If data_len is 0, default msg size will be used
-     * (nlmsg_alloc uses PAGE_SIZE by default).
-     * data_len is requested specifically for cases where len needs
-     * to be greater than default_size.
-     */
-    if (data_len) {
-        mMsg = nlmsg_alloc_size(data_len);
-    } else {
-        mMsg = nlmsg_alloc();
-    }
+    mMsg = nlmsg_alloc();
     if (mMsg != NULL) {
-        genlmsg_put(mMsg, /* pid = */ 0, /* seq = */ 0, family, 0, flags, cmd, /* version = */ 0);
+        genlmsg_put(mMsg, /* pid = */ 0, /* seq = */ 0, family, hdrlen, flags, cmd,
+                    /* version = */ 0);
         return WIFI_SUCCESS;
     } else {
         return WIFI_ERROR_OUT_OF_MEMORY;
     }
 }
 
-static int mapErrorCodes(int err) {
-    int ret;
-    if (!err) {
-        return WIFI_SUCCESS;
-    }
-    switch (err) {
-        case -EOPNOTSUPP:
-            ret = WIFI_ERROR_NOT_SUPPORTED;
-            break;
-        case -ETIMEDOUT:
-            ret = WIFI_ERROR_TIMED_OUT;
-            break;
-        case -EINVAL:
-            ret = WIFI_ERROR_INVALID_ARGS;
-            break;
-        case -ENOMEM:
-            ret = WIFI_ERROR_OUT_OF_MEMORY;
-            break;
-        case -EBUSY:
-            ret = WIFI_ERROR_BUSY;
-            break;
-        case -ENODEV:
-            ret = WIFI_ERROR_NOT_AVAILABLE;
-            break;
-        default:
-            ret = WIFI_ERROR_UNKNOWN;
-    }
-    ALOGD("error code %d mapped to %d", err, ret);
-    return ret;
-}
-
-wifi_error WifiCommand::mapKernelErrortoWifiHalError(int kern_err) {
-    if (kern_err >= 0) {
-        return WIFI_SUCCESS;
-    }
-    switch (kern_err) {
-        case -EAGAIN: {
-            return WIFI_ERROR_NOT_AVAILABLE;
-        }
-        case -ENOBUFS: {
-            return WIFI_ERROR_TOO_MANY_REQUESTS;
-        }
-        default: {
-            return (wifi_error)mapErrorCodes(kern_err);
-        }
-    }
-}
-
-int WifiRequest::create_custom_len(uint32_t id, int subcmd, int data_len) {
-    int res = create_custom_len(NL80211_CMD_VENDOR, data_len);
-    if (res < 0) {
-        return mapErrorCodes(res);
-    }
-
-    res = put_u32(NL80211_ATTR_VENDOR_ID, id);
-    if (res < 0) {
-        return mapErrorCodes(res);
-    }
-
-    res = put_u32(NL80211_ATTR_VENDOR_SUBCMD, subcmd);
-    if (res < 0) {
-        return mapErrorCodes(res);
-    }
-
-    if (mIface != -1) {
-        res = set_iface_id(mIface);
-    }
-
-    return mapErrorCodes(res);
-}
-
 int WifiRequest::create(uint32_t id, int subcmd) {
     int res = create(NL80211_CMD_VENDOR);
     if (res < 0) {
-        return mapErrorCodes(res);
+        return res;
     }
 
     res = put_u32(NL80211_ATTR_VENDOR_ID, id);
     if (res < 0) {
-        return mapErrorCodes(res);
+        return res;
     }
 
     res = put_u32(NL80211_ATTR_VENDOR_SUBCMD, subcmd);
     if (res < 0) {
-        return mapErrorCodes(res);
+        return res;
     }
 
     if (mIface != -1) {
         res = set_iface_id(mIface);
+        ALOGD("WifiRequest::create vendor command to iface %d, vendor_id=0x%x, subcmd=0x%04x, "
+              "res=%d",
+              mIface, id, subcmd, res);
     }
 
-    return mapErrorCodes(res);
+    return res;
 }
 
 static int no_seq_check(struct nl_msg* msg, void* arg) {
     return NL_OK;
 }
 
+wifi_error WifiCommand::mapKernelErrortoWifiHalError(int kern_err) {
+    if (kern_err >= 0) return WIFI_SUCCESS;
+
+    switch (kern_err) {
+        case -EOPNOTSUPP:
+            return WIFI_ERROR_NOT_SUPPORTED;
+        case -EAGAIN:
+            return WIFI_ERROR_NOT_AVAILABLE;
+        case -EINVAL:
+            return WIFI_ERROR_INVALID_ARGS;
+        case -ETIMEDOUT:
+            return WIFI_ERROR_TIMED_OUT;
+        case -ENOMEM:
+            return WIFI_ERROR_OUT_OF_MEMORY;
+        case -EBUSY:
+            return WIFI_ERROR_BUSY;
+        case -ENOBUFS:
+            return WIFI_ERROR_TOO_MANY_REQUESTS;
+    }
+    return WIFI_ERROR_UNKNOWN;
+}
+
 int WifiCommand::requestResponse() {
-    int err = create(); /* create the message */
+    int err = create();
     if (err < 0) {
         return err;
     }
@@ -690,20 +623,13 @@ int WifiCommand::requestResponse() {
 }
 
 int WifiCommand::requestResponse(WifiRequest& request) {
-    int err = 0, res = 0;
+    int err = 0;
 
     struct nl_cb* cb = nl_cb_alloc(NL_CB_DEFAULT);
-    if (!cb) {
-        ALOGE("nl80211: cb alloc failed");
-        goto out;
-    }
+    if (!cb) goto out;
 
-    if (!mInfo->cmd_sock) {
-        ALOGE("cmd_sock is already freed mInfo:%p mIfaceInfo:%p\n", mInfo, mIfaceInfo);
-        goto out;
-    }
-
-    err = nl_send_auto_complete(mInfo->cmd_sock, request.getMessage()); /* send message */
+    /* send message */
+    err = nl_send_auto_complete(mInfo->cmd_sock, request.getMessage());
     if (err < 0) goto out;
 
     err = 1;
@@ -714,98 +640,72 @@ int WifiCommand::requestResponse(WifiRequest& request) {
     nl_cb_set(cb, NL_CB_ACK, NL_CB_CUSTOM, ack_handler, &err);
     nl_cb_set(cb, NL_CB_VALID, NL_CB_CUSTOM, response_handler, this);
 
-    while (err > 0) { /* wait for reply */
-        res = nl_recvmsgs(mInfo->cmd_sock, cb);
+    /* wait for reply */
+    while (err > 0) {
+        int res = nl_recvmsgs(mInfo->cmd_sock, cb);
         if (res) {
-            ALOGE("nl80211: %s->nl_recvmsgs failed: %d", __func__, res);
+            ALOGE("WifiCommand::requestResponse nl_recvmsgs failed: %d", res);
         }
     }
+    if (err) ALOGI("WifiCommand::requestResponse err=%d", err);
 out:
     nl_cb_put(cb);
-    return mapErrorCodes(err);
-}
-
-int WifiCommand::requestDebugResponse(WifiRequest& request) {
-    int err = 0, res = 0;
-
-    ALOGI("Enter: requestDebugResponse");
-    struct nl_cb* cb = nl_cb_alloc(NL_CB_DEFAULT);
-    if (!cb) {
-        ALOGE("nl80211: cb alloc failed");
-        goto out;
-    }
-
-    if (!mInfo->debug_cmd_sock) {
-        ALOGE("debug_cmd_sock is already freed mInfo:%p mIfaceInfo:%p\n", mInfo, mIfaceInfo);
-        goto out;
-    }
-
-    err = nl_send_auto_complete(mInfo->debug_cmd_sock, request.getMessage()); /* send message */
-    if (err < 0) goto out;
-
-    err = 1;
-
-    nl_cb_set(cb, NL_CB_SEQ_CHECK, NL_CB_CUSTOM, no_seq_check, NULL);
-    nl_cb_err(cb, NL_CB_CUSTOM, error_handler, &err);
-    nl_cb_set(cb, NL_CB_FINISH, NL_CB_CUSTOM, finish_handler, &err);
-    nl_cb_set(cb, NL_CB_ACK, NL_CB_CUSTOM, ack_handler, &err);
-    nl_cb_set(cb, NL_CB_VALID, NL_CB_CUSTOM, response_handler, this);
-
-    while (err > 0) { /* wait for reply */
-        res = nl_recvmsgs(mInfo->debug_cmd_sock, cb);
-        if (res) {
-            ALOGE("nl80211: %s->nl_recvmsgs failed: %d", __func__, res);
-        }
-    }
-out:
-    nl_cb_put(cb);
-    ALOGI("Exit: requestDebugResponse");
-    return mapErrorCodes(err);
+    return mapKernelErrortoWifiHalError(err);
 }
 
 int WifiCommand::requestEvent(int cmd) {
-    ALOGD("requesting event %d", cmd);
+    ALOGI("WifiCommand::requestEvent for cmd %d", cmd);
 
     int res = wifi_register_handler(wifiHandle(), cmd, event_handler, this);
     if (res < 0) {
         return res;
     }
 
-    res = create(); /* create the message */
+    res = create();
     if (res < 0) goto out;
 
-    ALOGD("waiting for response %d", cmd);
+    ALOGD("WifiCommand::requestEvent waiting for response %d", cmd);
 
-    res = nl_send_auto_complete(mInfo->cmd_sock, mMsg.getMessage()); /* send message */
-    if (res < 0) goto out;
+    res = nl_send_auto_complete(mInfo->cmd_sock, mMsg.getMessage());
+    if (res < 0) {
+        res = mapKernelErrortoWifiHalError(res);
+        goto out;
+    }
 
-    ALOGD("waiting for event %d", cmd);
+    ALOGD("WifiCommand::requestEvent waiting for event");
     res = mCondition.wait();
     if (res < 0) goto out;
 
 out:
     wifi_unregister_handler(wifiHandle(), cmd);
-    return mapErrorCodes(res);
+    return res;
 }
 
 int WifiCommand::requestVendorEvent(uint32_t id, int subcmd) {
-    int res = wifi_register_vendor_handler(wifiHandle(), id, subcmd, event_handler, this);
+    ALOGI("WifiVendorCommand::requestEvent for id %d cmd %d", id, subcmd);
+
+    int res = wifi_register_vendor_handler(wifiHandle(), id, subcmd, event_handler, this, nullptr);
     if (res < 0) {
         return res;
     }
 
-    res = create(); /* create the message */
+    res = create();
     if (res < 0) goto out;
 
-    res = nl_send_auto_complete(mInfo->cmd_sock, mMsg.getMessage()); /* send message */
-    if (res < 0) goto out;
+    ALOGD("WifiVendorCommand::requestEvent waiting for response %d", subcmd);
+    res = nl_send_auto_complete(mInfo->cmd_sock, mMsg.getMessage());
+    if (res < 0) {
+        res = mapKernelErrortoWifiHalError(res);
+        goto out;
+    }
 
+    ALOGD("WifiVendorCommand::requestEvent waiting for event");
     res = mCondition.wait();
     if (res < 0) goto out;
 
 out:
-    wifi_unregister_vendor_handler(wifiHandle(), id, subcmd);
-    return mapErrorCodes(res);
+    wifi_unregister_vendor_handler(wifiHandle(), id, subcmd, nullptr);
+    return res;
 }
 
 /* Event handlers */
@@ -888,8 +788,15 @@ WifiVendorCommand::WifiVendorCommand(const char* type, wifi_handle handle, wifi_
     ALOGD("WifiVendorCommand %p created vendor_id:0x%x subcmd:%u", this, mVendor_id, mSubcmd);
 }
 
-WifiVendorCommand::~WifiVendorCommand() {}
+WifiVendorCommand::~WifiVendorCommand() {
+    // ALOGD("~WifiVendorCommand %p destroyed", this);
+    // mVendorData is not destroyed here. Assumption
+    // is that VendorData is specific to each Vendor and they
+    // are responsible for owning the same.
+}
 
+// Override this method to parse reply and dig out data; save it
+// in the corresponding object
 int WifiVendorCommand::handleResponse(WifiEvent& reply) {
     struct nlattr** tb = reply.attributes();
     struct genlmsghdr* gnlh = reply.header();
@@ -903,6 +810,8 @@ int WifiVendorCommand::handleResponse(WifiEvent& reply) {
     return NL_SKIP;
 }
 
+// Override this method to parse event and dig out data;
+// save it in the object
 int WifiVendorCommand::handleEvent(WifiEvent& event) {
     struct nlattr** tb = event.attributes();
     struct genlmsghdr* gnlh = event.header();

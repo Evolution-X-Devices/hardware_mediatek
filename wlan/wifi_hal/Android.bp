@@ -1,5 +1,4 @@
 //
-// SPDX-FileCopyrightText: The Android Open Source Project
 // SPDX-FileCopyrightText: The LineageOS Project
 // SPDX-License-Identifier: Apache-2.0
 //
@@ -10,41 +9,32 @@ soong_namespace {
 cc_library {
     name: "libwifi-hal-mediatek",
     vendor: true,
-
-    srcs: [
-        "wifi_hal.cpp",
-        "rtt.cpp",
-        "common.cpp",
-        "cpp_bindings.cpp",
-        "gscan.cpp",
-        "nan.cpp",
-        "link_layer_stats.cpp",
-        "wifi_logger.cpp",
-        "wifi_offload.cpp",
-        "twt.cpp",
-        "scan.cpp",
+    cflags: [
+        "-Wno-unused-parameter",
+        "-Wno-int-to-pointer-cast",
+        "-Wno-maybe-uninitialized",
+        "-Wno-parentheses",
+        "-Wno-conversion-null",
     ],
     header_libs: [
         "libnetlink_iface_headers",
         "wifi_legacy_headers",
     ],
+    srcs: [
+        "wifi_hal.cpp",
+        "common.cpp",
+        "cpp_bindings.cpp",
+        "wifi_logger.cpp",
+        "wifi_offload.cpp",
+        "nan.cpp",
+        "nan_ind.cpp",
+        "nan_req.cpp",
+        "nan_rsp.cpp",
+        "wifi_rtt.cpp",
+    ],
     shared_libs: [
-        "libcrypto",
+        "libutils",
         "liblog",
         "libnl",
-        "libutils",
     ],
-
-    cflags: [
-        "-Werror",
-        "-Wno-reorder",
-        "-Wno-unused-function",
-        "-Wno-unused-parameter",
-        "-Wno-unused-private-field",
-        "-Wno-unused-variable",
-        "-Wno-unused-parameter",
-    ] + select(soong_config_variable("wifi_hal", "enable_cfg_logger_support"), {
-        true: ["-DTARGET_SUPPORT_CFG_LOGGER"],
-        default: [],
-    }),
 }

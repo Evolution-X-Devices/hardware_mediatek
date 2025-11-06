@@ -1,22 +1,11 @@
 /*
- * Copyright (C) 2017 The Android Open Source Project
- *
- * Portions copyright (C) 2023 Broadcom Limited
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-FileCopyrightText: The LineageOS Project
+ * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <hardware_legacy/wifi_hal.h>
+#ifndef __WIFI_HAL_CPP_BINDINGS_H__
+#define __WIFI_HAL_CPP_BINDINGS_H__
+
 #include "common.h"
 #include "sync.h"
 
@@ -57,42 +46,47 @@ class WifiEvent {
 
     nlattr** attributes() { return mAttributes; }
 
-    nlattr* get_attribute(int attribute) { return mAttributes[attribute]; }
-
-    int get_s8(int attribute) {
-        return mAttributes[attribute] ? nla_get_s8(mAttributes[attribute]) : 0;
+    nlattr* get_attribute(int attribute) {
+        if (check_index(attribute)) return NULL;
+        return mAttributes[attribute];
     }
 
     uint8_t get_u8(int attribute) {
+        if (check_index(attribute)) return 0;
         return mAttributes[attribute] ? nla_get_u8(mAttributes[attribute]) : 0;
     }
 
     uint16_t get_u16(int attribute) {
+        if (check_index(attribute)) return 0;
         return mAttributes[attribute] ? nla_get_u16(mAttributes[attribute]) : 0;
     }
 
     uint32_t get_u32(int attribute) {
+        if (check_index(attribute)) return 0;
         return mAttributes[attribute] ? nla_get_u32(mAttributes[attribute]) : 0;
     }
 
     uint64_t get_u64(int attribute) {
+        if (check_index(attribute)) return 0;
         return mAttributes[attribute] ? nla_get_u64(mAttributes[attribute]) : 0;
     }
 
     int get_len(int attribute) {
+        if (check_index(attribute)) return 0;
         return mAttributes[attribute] ? nla_len(mAttributes[attribute]) : 0;
     }
 
     void* get_data(int attribute) {
+        if (check_index(attribute)) return NULL;
         return mAttributes[attribute] ? nla_data(mAttributes[attribute]) : NULL;
-    }
-
-    void* get_string(int attribute) {
-        return mAttributes[attribute] ? nla_get_string(mAttributes[attribute]) : NULL;
     }
 
   private:
     WifiEvent(const WifiEvent&);  // hide copy constructor to prevent copies
+
+    int check_index(int attr_idx) {
+        return attr_idx >= 0 && attr_idx <= NL80211_ATTR_MAX_INTERNAL ? 0 : -1;
+    }
 };
 
 class nl_iterator {
@@ -107,15 +101,13 @@ class nl_iterator {
     bool has_next() { return nla_ok(pos, rem); }
     void next() { pos = (struct nlattr*)nla_next(pos, &(rem)); }
     struct nlattr* get() { return pos; }
-    uint16_t get_type() { return nla_type(pos); }
+    uint16_t get_type() { return pos->nla_type; }
     uint8_t get_u8() { return nla_get_u8(pos); }
-    int get_s8() { return nla_get_s8(pos); }
     uint16_t get_u16() { return nla_get_u16(pos); }
     uint32_t get_u32() { return nla_get_u32(pos); }
     uint64_t get_u64() { return nla_get_u64(pos); }
     void* get_data() { return nla_data(pos); }
     int get_len() { return nla_len(pos); }
-    void* get_string() { return nla_get_string(pos); }
 
   private:
     nl_iterator(const nl_iterator&);  // hide copy constructor to prevent copies
@@ -152,18 +144,12 @@ class WifiRequest {
     nl_msg* getMessage() { return mMsg; }
 
     /* Command assembly helpers */
-    int create(int family, uint8_t cmd, int flags, int data_len);
+    int create(int family, uint8_t cmd, int flags, int hdrlen);
     int create(uint8_t cmd) { return create(mFamily, cmd, 0, 0); }
 
-    int create_custom_len(uint8_t cmd, int data_len) { return create(mFamily, cmd, 0, data_len); }
-
     int create(uint32_t id, int subcmd);
-    int create_custom_len(uint32_t id, int subcmd, int data_len);
 
     int put(int attribute, void* ptr, unsigned len) { return nla_put(mMsg, attribute, len, ptr); }
-    int put_s8(int attribute, int8_t value) {
-        return nla_put(mMsg, attribute, sizeof(value), &value);
-    }
     int put_u8(int attribute, uint8_t value) {
         return nla_put(mMsg, attribute, sizeof(value), &value);
     }
@@ -176,16 +162,15 @@ class WifiRequest {
     int put_u64(int attribute, uint64_t value) {
         return nla_put(mMsg, attribute, sizeof(value), &value);
     }
-    int put_bytes(int attribute, const char* data, int len) {
-        return nla_put(mMsg, attribute, len, data);
-    }
     int put_string(int attribute, const char* value) {
         return nla_put(mMsg, attribute, strlen(value) + 1, value);
     }
     int put_addr(int attribute, mac_addr value) {
         return nla_put(mMsg, attribute, sizeof(mac_addr), value);
     }
-
+    int put_bytes(int attribute, const char* data, int len) {
+        return nla_put(mMsg, attribute, len, data);
+    }
     struct nlattr* attr_start(int attribute) { return nla_nest_start(mMsg, attribute); }
     void attr_end(struct nlattr* attr) { nla_nest_end(mMsg, attr); }
 
@@ -220,7 +205,8 @@ class WifiCommand {
           mRefs(1) {
         mIfaceInfo = getIfaceInfo(iface);
         mInfo = getHalInfo(iface);
-        // ALOGD("WifiCommand %p created, mInfo = %p, mIfaceInfo = %p", this, mInfo, mIfaceInfo);
+        // ALOGD("WifiCommand2 %p created, mInfo=%p, mIfaceInfo=%p, id=%d", this, mInfo, mIfaceInfo,
+        // mIfaceInfo->id);
     }
 
     virtual ~WifiCommand() {
@@ -232,8 +218,8 @@ class WifiCommand {
     const char* getType() { return mType; }
 
     virtual void addRef() {
-        int refs = __sync_add_and_fetch(&mRefs, 1);
-        ALOGV("addRef: WifiCommand %p has %d references", this, refs);
+        __sync_add_and_fetch(&mRefs, 1);
+        // ALOGD("addRef: WifiCommand %p has %d references", this, refs);
     }
 
     virtual void releaseRef() {
@@ -256,12 +242,12 @@ class WifiCommand {
         return WIFI_ERROR_NOT_SUPPORTED;
     }
 
-    wifi_error mapKernelErrortoWifiHalError(int kern_err);
     int requestResponse();
     int requestEvent(int cmd);
     int requestVendorEvent(uint32_t id, int subcmd);
     int requestResponse(WifiRequest& request);
-    int requestDebugResponse(WifiRequest& request);
+
+    wifi_error mapKernelErrortoWifiHalError(int kerr);
 
   protected:
     wifi_handle wifiHandle() { return getWifiHandle(mInfo); }
@@ -270,12 +256,7 @@ class WifiCommand {
 
     int familyId() { return mInfo->nl80211_family_id; }
 
-    int ifaceId() {
-        if (mIfaceInfo) {
-            return mIfaceInfo->id;
-        }
-        return NL_SKIP;
-    }
+    int ifaceId() { return mIfaceInfo->id; }
 
     /* Override this method to parse reply and dig out data; save it in the object */
     virtual int handleResponse(WifiEvent& reply) {
@@ -296,15 +277,19 @@ class WifiCommand {
     void unregisterHandler(int cmd) { wifi_unregister_handler(wifiHandle(), cmd); }
 
     int registerVendorHandler(uint32_t id, int subcmd) {
-        return wifi_register_vendor_handler(wifiHandle(), id, subcmd, &event_handler, this);
+        return registerVendorHandler(id, subcmd, nullptr);
     }
 
-    void unregisterVendorHandlerWithoutLock(uint32_t id, int subcmd) {
-        wifi_unregister_vendor_handler_without_lock(wifiHandle(), id, subcmd);
+    int registerVendorHandler(uint32_t id, int subcmd, char* ifname) {
+        return wifi_register_vendor_handler(wifiHandle(), id, subcmd, &event_handler, this, ifname);
     }
 
     void unregisterVendorHandler(uint32_t id, int subcmd) {
-        wifi_unregister_vendor_handler(wifiHandle(), id, subcmd);
+        unregisterVendorHandler(id, subcmd, nullptr);
+    }
+
+    void unregisterVendorHandler(uint32_t id, int subcmd, char* ifname) {
+        wifi_unregister_vendor_handler(wifiHandle(), id, subcmd, ifname);
     }
 
   private:
@@ -325,15 +310,7 @@ class WifiCommand {
     static int error_handler(struct sockaddr_nl* nla, struct nlmsgerr* err, void* arg);
 };
 
-/* nl message processing macros (required to pass C++ type checks) */
-
-#define for_each_attr(pos, nla, rem)                                         \
-    for (pos = (nlattr*)nla_data(nla), rem = nla_len(nla); nla_ok(pos, rem); \
-         pos = (nlattr*)nla_next(pos, &(rem)))
-
-extern void InitResponseLock();
-extern void DestroyResponseLock();
-
+// WifiVendorCommand class
 class WifiVendorCommand : public WifiCommand {
   protected:
     u32 mVendor_id;
@@ -367,7 +344,18 @@ class WifiVendorCommand : public WifiCommand {
     virtual wifi_error put_bytes(int attribute, const char* data, int len);
 
   protected:
+    /* Override this method to parse reply and dig out data; save it in the corresponding
+       object */
     virtual int handleResponse(WifiEvent& reply);
 
+    /* Override this method to parse event and dig out data; save it in the object */
     virtual int handleEvent(WifiEvent& event);
 };
+
+/* nl message processing macros (required to pass C++ type checks) */
+
+#define for_each_attr(pos, nla, rem)                                         \
+    for (pos = (nlattr*)nla_data(nla), rem = nla_len(nla); nla_ok(pos, rem); \
+         pos = (nlattr*)nla_next(pos, &(rem)))
+
+#endif
